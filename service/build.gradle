@@ -98,6 +98,7 @@ repositories {
 	maven { url "https://repo.grails.org/grails/plugins" }
 	maven { url "https://jitpack.io" }
 	maven { url "https://maven.k-int.com/repository/releases" }
+	maven { url "https://maven.indexdata.com/" }
 	mavenCentral()
 }
 
