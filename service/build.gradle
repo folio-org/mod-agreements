@@ -98,6 +98,7 @@ repositories {
 	maven { url "https://repo.grails.org/grails/plugins" }
 	maven { url "https://jitpack.io" }
 	maven { url "https://maven.k-int.com/repository/releases" }
+	maven { url "https://maven.indexdata.com/" }
 	mavenCentral()
 }
 
@@ -248,6 +249,9 @@ bootRun {
 }
 
 integrationTest {
+  // Exercise persisted job logging with the application's JOB appender. Configure
+  // this for the whole task so individual specs do not create extra Spring contexts.
+  systemProperty 'logging.config', 'classpath:logback.xml'
   maxParallelForks = Runtime.runtime.availableProcessors().intdiv(2) ?: 1
 	jvmArgs(
     '-Xmx1592m',
