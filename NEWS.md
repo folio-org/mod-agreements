@@ -1,4 +1,4 @@
-## 7.4.1 In-Process
+## 7.4.1 2026-12-16
 
   * ERM-4168: Backfill missing legacy GOKb package ingress metadata on Harvest tenant enable, including re-enables without module_from
   * ERM-4168: Recover absent GOKb UUID identifiers from UUID references during PIM repair
