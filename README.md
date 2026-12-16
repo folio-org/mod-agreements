@@ -292,9 +292,10 @@ Use the tenant-local package ID, not the GOKB UUID. The package's Harvest ingres
 metadata identifies its RemoteKB, and its approved `gokb_uuid` identifier is used
 for `GetRecord`.
 
-Starting with 7.4.1, tenant enables and re-enables in Harvest mode automatically
-repair missing ingress metadata for eligible legacy GOKb packages, including
-requests without `module_from`. The repair requires exactly one configured,
+Starting with 7.4.1, enabling or re-enabling the module for a tenant in Harvest mode
+automatically repairs missing information that links older GOKb packages to their
+source. This also applies when the tenant enable request omits `module_from`.
+The repair requires exactly one configured,
 writable GOKb OAI package source (inactive sources also count). It can recover a
 missing approved `gokb_uuid` from a full UUID package reference when no
 `gokb_uuid` occurrence exists. Existing metadata, synchronization flags, and the
