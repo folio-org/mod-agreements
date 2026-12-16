@@ -27,20 +27,20 @@ This is a NON-EXHAUSTIVE list of environment variables which tweak behaviour in 
 | Variable                        | Description                                                                                                                                                                                                                                                                          | Options                                                                                                                                              | Default                       |
 |---------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------|-------------------------------|
 | `TIRS`                          | Allows the switching of the default "matching" logic underpinning when we declare two incoming titles as equivalent                                                                                                                                                                  | <ul><li>`'IdFirst'`</lit><li>`'TitleFirst'`</lit><li>`'WorkSourceIdentifier'`</li></ul>                                                              | `WorkSourceIdentifier`        |
-| `SYNC_PACKAGES_VIA_HARVEST`     | Allows the turning on/off of "sync" for packages harvested via the GokbOAIAdapter                                                                                                                                                                                                    | <ul><li>`'true'`</li><li>`'false'`</li></ul>                                                                                                         | `'false'`                     |
+| `SYNC_PACKAGES_VIA_HARVEST`     | Sets the default content synchronization flag for newly harvested GOKb packages; existing package flags are preserved                                                                                                                                                                                                    | <ul><li>`'true'`</li><li>`'false'`</li></ul>                                                                                                         | `'false'`                     |
 | `INGRESS_TYPE`                  | Allows the switching between the two main ingress methods to get packages/titles into the local KB.These are mutually exclusive options, which is why they are surfaced as an environment variable                                                                                   | <ul><li>`PushKB`</li><li>`Harvest`</li></ul>                                                                                                         | `Harvest` (Subject to change) |
 | `KB_HARVEST_BUFFER`             | Allows changing of the default time it takes for mod-agreements to consider its local KB "stale". Note that this will _not_ change the frequency with which the Jobs are created in the system, simply the rate at which those jobs will finish without doing work.                  | <ul><li>`ONE_HOUR`</li><li>`ZERO`</li><li>Any integer -- representing milliseconds</li></ul>                                                         | `1*60*60*1000` (`ONE_HOUR`)   |
 | `EHOLDINGS_SYNC_BUFFER`         | Minimum age of the most recent `EHoldingsEntitlementSyncJob` before the hourly `_timer` will queue another. Throttles the effective cadence — short to fire each tick, long to disable. Manual `GET /erm/admin/triggerEntitlementEholdings?force=true` bypasses this buffer.         | <ul><li>`ONE_DAY`</li><li>`ZERO`</li><li>Any integer -- representing milliseconds</li></ul>                                                          | `24*60*60*1000` (`ONE_DAY`)   |
 | `GLOBAL_S3_SECRET_KEY`          | Allows the setting of a global S3 secret key fallback. First module checks older S3SecretKey AppSetting. If not present then it falls back to this value.                                                                                                                            | S3 secret                                                                                                                                            |                               |
 | `ENDPOINTS_INCLUDE_STACK_TRACE` | Allows the HTTP response 500 to contain stacktrace from the exception thrown. Default return will be a generic message and a timestamp.                                                                                                                                              | <ul><li>`true`</li><li>`false`</li></ul>                                                                                                             | `false`                       |
-| `DB_MAXPOOLSIZE`                | Configure connection pool to the PG instance for [HikariCP](https://github.com/brettwooldridge/HikariCP). This connection pool will be _doubled_ by each instance, to account for the "system" schema. Details below in the [connection pool issue section](#connection-pool-issues) | Integer. Recommended amount is 50 per instance if GOKB harvesting is configured (see [connection pool issue section](#connection-pool-issues) below) | 10                            |
+| `DB_MAXPOOLSIZE`                | Configure connection pool to the PG instance for [HikariCP](https://github.com/brettwooldridge/HikariCP). This connection pool will be _doubled_ by each instance, to account for the "system" schema. Details below in the [connection pool issue section](#connection-pool-issues) | Integer. See [connection pool guidance](#connection-pool-issues) below | 10 in application configuration; 50 in ModuleDescriptor                            |
 
 ### Issues
 This module has a few "problem" scenarios that _shouldn't_ occur in general operation, their history, reasoning and workarounds are documented below.
 #### Locks and failure to upgrade
 Particular approaches to upgrades in particular can leave the module unable to self right.
 This occurs especially often where the module or container die/are killed regularly shortly after/during the upgrade.
-The issue documented here was exacerbated by transaction handling changes brought about by the grails 5 -> 6 upgrade as part of Quesnalia, and fix attempts are ongoing.
+The issue documented here was exacerbated by transaction handling changes brought about by the Grails 5 -> 6 upgrade as part of Quesnalia. The 7.4 series includes the subsequent ERM-3851 connection and session management fixes; the checks below remain useful when diagnosing interrupted upgrades.
 
 In order of importance to check:
 
@@ -72,38 +72,22 @@ In order of importance to check:
       - If there are entries in the federated lock table that do not clear after 20 minutes of uninterrupted running then this table should be manually emptied.
 
 #### Connection pool issues
-As of Sunflower release, issues with [federated locks](#locks-and-failure-to-upgrade) and connection pools have been ongoing since Quesnalia.
-The attempted fixes and history is documented in JIRA ticket [ERM-3851](https://folio-org.atlassian.net/browse/ERM-3851)
+Connection pool starvation and federated lock issues affected earlier releases following
+the Grails 6 upgrade in Quesnalia. The history is documented in
+[ERM-3851](https://folio-org.atlassian.net/browse/ERM-3851). The 7.4 series includes
+the connection and session management fixes listed in the 7.3.0 release notes.
+The earlier Sunflower workaround of configuring 50 connections per harvesting
+instance predates those fixes.
 
-Initially the Grails 6 upgrade caused federated lock rows to themselves lock in PG.
-A fix was made for Sunflower (v7.2.0) and backported to Quesnalia (v7.0.12) and Ramsons (v7.1.6).
-However this fix is both not fully complete, and worsens an underlying connection pool issue.
+The connection pool per instance can be configured via `DB_MAXPOOLSIZE`.
+The module and system schema pools each use this value, so the total connection
+budget is twice the configured size. The application configuration defaults to 10;
+the ModuleDescriptor supplies 50.
 
-The connection pool per instance can be configured via the `DB_MAXPOOLSIZE` environment variable.
-Since the introduction of module-federation for this module, this has been _doubled_ to ensure connections are available
-for the system schema as well. This is necessary as a starved system schema would all but guarantee the fed lock issues
-documented above. As a response, our approach was to request more and more connections, memory, and CPU time to lower the
-chances of this happening as much as possible.
-
-As of right now, the recommended Sunflower connection pool is 50 per GOKB harvesting instance.
-This leads to 100 connections per instance, almost all of which PG will see as idle. The non-dropping of idle connections
-is a [chosen behaviour of Hikari](https://www.postgresql.org/message-id/1395487594923-5797135.post@n5.nabble.com) (and so not a bug)
-but the sheer volume of them does help point out that something is amiss with our module.
-
-At the moment, although postgres sees most of this pool as idle, Hikari internally believes them to be active, causing
-pool starvation unless massively over-resourcing the instance. This in turn locks up the instance entirely and leads to jobs
-silently failing
-
-The workarounds here are to over-resource the module, and to restart problematic instances (or all instances)
-when this behaviour manifests, or to revert to versions where this is less prevalent (v7.0.10, v7.1.5) and handle the
-federated locking issues instead. Obviously these are not proper solutions.
-
-In Trillium (v7.3.0), the aim is both to fix these bugs, and hopefully thus free up the connection pool to an extent that it can be
-run with _significantly_ fewer connections, and potentially set up a way for the configured pool size to be mathematically
-split between system and module, so as to avoid the doubling of the pool.
-
-The recommendation for the versions containing the fix is to run with a minimum of 15 connections per instance
-(Which will be doubled to 30 to account for the system schema).
+The documented recommendation for versions containing the fix is a minimum of 15
+connections per pool (30 total per instance). Size the pools for the deployment's
+workload and available PostgreSQL connections; the historical starvation issue
+should not be assumed to explain every connection or locking failure.
 
 ## Resources exposed by this module
 
@@ -284,7 +268,7 @@ Finally the developer can run this command from the root directory (ie `mod-agre
 mvn org.folio:folio-module-descriptor-validator:1.0.0:validate -DmoduleDescriptorFile=service/src/main/okapi/ModuleDescriptor-template.json -s service/settings.xml -l validate_module_descriptor_output.txt
 ```
 
-This will create a file called `validate_module_descriptor_output.txt` containing the output of the validator. The github action does some cleanup and comments the errors on a PR (if present). The `grep`/`sed` commands with regex can be found in the workflow file `.github/validate-module`.
+This will create a file called `validate_module_descriptor_output.txt` containing the output of the validator. The github action does some cleanup and comments the errors on a PR (if present). The `grep`/`sed` commands with regex can be found in the workflow file `.github/workflows/validate-module.yml`.
 
 ### Resourcing
 The "Memory" requirement listed in the module descriptor for this module is unusually high. This is because the memory requirement is made assuming full range of module functionality is in use, including GOKb Harvest and processing of thousands of TIPPs. Installations not making use of the harvest functionality can run with substantially lower memory.
@@ -307,6 +291,17 @@ pointing to `/erm/jobs/{jobId}`. The endpoint requires the existing
 Use the tenant-local package ID, not the GOKB UUID. The package's Harvest ingress
 metadata identifies its RemoteKB, and its approved `gokb_uuid` identifier is used
 for `GetRecord`.
+
+Starting with 7.4.1, tenant enables and re-enables in Harvest mode automatically
+repair missing ingress metadata for eligible legacy GOKb packages, including
+requests without `module_from`. The repair requires exactly one configured,
+writable GOKb OAI package source (inactive sources also count). It can recover a
+missing approved `gokb_uuid` from a full UUID package reference when no
+`gokb_uuid` occurrence exists. Existing metadata, synchronization flags, and the
+harvest cursor are preserved. The repair does not queue pulls or retry failed
+resync jobs; use the manual pull endpoint after repair for an already-enabled
+package. See [legacy package ingress metadata repair](docs/package-ingress-metadata-repair.md)
+for eligibility rules and unresolved cases.
 
 Changing a harvested package from `PAUSED` to `SYNCHRONIZING` through
 `/erm/packages/controlSync` automatically requests this pull. The existing package
