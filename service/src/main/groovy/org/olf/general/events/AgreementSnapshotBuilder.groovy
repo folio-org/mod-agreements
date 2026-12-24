@@ -9,12 +9,15 @@ import groovy.transform.CompileStatic
 import org.olf.erm.AgreementRelationship
 import org.olf.erm.Entitlement
 import org.olf.erm.InternalContact
+import org.olf.erm.LicenseAmendmentStatus
 import org.olf.erm.Period
 import org.olf.erm.RemoteLicenseLink
 import org.olf.erm.SubscriptionAgreement
+import org.olf.erm.SubscriptionAgreementContentType
 import org.olf.erm.SubscriptionAgreementOrg
 import org.olf.erm.SubscriptionAgreementOrgRole
 import org.olf.erm.AlternateName
+import org.olf.erm.UsageDataProvider
 import org.olf.general.DocumentAttachment
 import org.olf.general.Org
 
@@ -23,12 +26,17 @@ import org.olf.general.Org
  * event.
  *
  * Local {@code hasMany} collections (periods, orgs, contacts, alternateNames,
- * docs, supplementaryDocs, externalLicenseDocs, relationships) are serialized
- * as full nested objects. First-class children with their own event stream
- * ({@code items}, {@code linkedLicenses}) are ID-refs only — see
- * {@code stories/kafka-events-design.md} §4.3. Agreements on the far side of a
- * relationship are ID-refs for the same reason, and because nesting them would
- * recurse.
+ * docs, supplementaryDocs, externalLicenseDocs, relationships,
+ * agreementContentTypes, usageDataProviders) are serialized as full nested
+ * objects. {@code items}, first-class children with their own event stream, are
+ * ID-refs only — see {@code stories/kafka-events-design.md} §4.3. Agreements on
+ * the far side of a relationship are ID-refs for the same reason, and because
+ * nesting them would recurse.
+ *
+ * {@code linkedLicenses} carry the agreement's own data about each license and
+ * its amendments (status, note). Data owned by mod-licenses (names, dates, the
+ * license's own status) is left out; {@code remoteId} and {@code amendmentId}
+ * reference it.
  *
  * Must be invoked while the Hibernate session is active so lazy collections
  * resolve rather than throwing later.
@@ -69,6 +77,8 @@ class AgreementSnapshotBuilder {
     out.contacts              = sortById((sa.contacts ?: []).collect { contact((InternalContact) it) })
     out.orgs                  = sortById((sa.orgs ?: []).collect { agreementOrg((SubscriptionAgreementOrg) it) })
     out.alternateNames        = sortById((sa.alternateNames ?: []).collect { altName((AlternateName) it) })
+    out.agreementContentTypes = sortById((sa.agreementContentTypes ?: []).collect { contentType((SubscriptionAgreementContentType) it) })
+    out.usageDataProviders    = sortById((sa.usageDataProviders ?: []).collect { usageDataProvider((UsageDataProvider) it) })
     out.tags                  = sortById((sa.tags ?: []).collect { tag((Tag) it) })
 
     out.docs                  = sortById((sa.docs ?: []).collect { doc((DocumentAttachment) it) })
@@ -107,7 +117,7 @@ class AgreementSnapshotBuilder {
 
   private static Map saoRole(SubscriptionAgreementOrgRole r) {
     if (r == null) return null
-    [id: r.id, role: refdata(r.role)]
+    [id: r.id, role: refdata(r.role), note: r.note]
   }
 
   private static Map contact(InternalContact c) {
@@ -129,6 +139,16 @@ class AgreementSnapshotBuilder {
   private static Map altName(AlternateName a) {
     if (a == null) return null
     [id: a.id, name: a.name]
+  }
+
+  private static Map contentType(SubscriptionAgreementContentType ct) {
+    if (ct == null) return null
+    [id: ct.id, contentType: refdata(ct.contentType)]
+  }
+
+  private static Map usageDataProvider(UsageDataProvider udp) {
+    if (udp == null) return null
+    [id: udp.id, remoteId: udp.remoteId, usageDataProviderNote: udp.usageDataProviderNote]
   }
 
   private static Map tag(Tag t) {
@@ -176,10 +196,17 @@ class AgreementSnapshotBuilder {
   private static Map linkedLicense(RemoteLicenseLink link) {
     if (link == null) return null
     [
-      id       : link.id,
-      remoteId : link.remoteId,
-      status   : refdata(link.status)
+      id        : link.id,
+      remoteId  : link.remoteId,
+      status    : refdata(link.status),
+      note      : link.note,
+      amendments: sortById((link.amendments ?: []).collect { linkedAmendment((LicenseAmendmentStatus) it) })
     ]
+  }
+
+  private static Map linkedAmendment(LicenseAmendmentStatus las) {
+    if (las == null) return null
+    [id: las.id, amendmentId: las.amendmentId, status: refdata(las.status), note: las.note]
   }
 
   /**
